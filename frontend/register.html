@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Register — Society Maintenance Tracker</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a href="/login.html" class="brand">
+        <span class="brand-mark">SM</span>
+        <span>Maintenance Register<br><small>Society Tracker</small></span>
+      </a>
+    </div>
+  </header>
+
+  <div class="auth-wrap">
+    <div class="card auth-card">
+      <span class="eyebrow">Create an account</span>
+      <h2>Join the register</h2>
+
+      <div class="role-toggle">
+        <button type="button" id="btnResident" class="active">Resident</button>
+        <button type="button" id="btnAdmin">Admin</button>
+      </div>
+
+      <form id="regForm">
+        <label for="name">Full name</label>
+        <input type="text" id="name" required placeholder="Asha Rao" />
+
+        <label for="email">Email</label>
+        <input type="email" id="email" required placeholder="you@example.com" />
+
+        <label for="flat" id="flatLabel">Flat / Unit number</label>
+        <input type="text" id="flat" placeholder="B-204" />
+
+        <div id="adminCodeWrap" class="hidden">
+          <label for="adminCode">Admin signup code</label>
+          <input type="text" id="adminCode" placeholder="Provided by society management" />
+        </div>
+
+        <label for="password">Password</label>
+        <input type="password" id="password" required placeholder="At least 6 characters" minlength="6" />
+
+        <button class="btn" type="submit" style="width:100%; justify-content:center;">Create account</button>
+      </form>
+      <div id="msg"></div>
+      <p class="auth-switch">Already registered? <a href="/login.html">Sign in</a></p>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    if (getToken() && getUser()) {
+      window.location.replace(getUser().role === 'admin' ? '/admin.html' : '/resident.html');
+    }
+
+    let role = 'resident';
+    const btnResident = document.getElementById('btnResident');
+    const btnAdmin = document.getElementById('btnAdmin');
+    const adminCodeWrap = document.getElementById('adminCodeWrap');
+    const flatLabel = document.getElementById('flatLabel');
+
+    btnResident.addEventListener('click', () => {
+      role = 'resident';
+      btnResident.classList.add('active');
+      btnAdmin.classList.remove('active');
+      adminCodeWrap.classList.add('hidden');
+      flatLabel.classList.remove('hidden');
+      document.getElementById('flat').classList.remove('hidden');
+    });
+    btnAdmin.addEventListener('click', () => {
+      role = 'admin';
+      btnAdmin.classList.add('active');
+      btnResident.classList.remove('active');
+      adminCodeWrap.classList.remove('hidden');
+    });
+
+    const form = document.getElementById('regForm');
+    const msg = document.getElementById('msg');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      msg.innerHTML = '';
+      const payload = {
+        name: document.getElementById('name').value.trim(),
+        email: document.getElementById('email').value.trim(),
+        password: document.getElementById('password').value,
+        flat_no: document.getElementById('flat').value.trim(),
+        role,
+      };
+      if (role === 'admin') {
+        payload.admin_code = document.getElementById('adminCode').value.trim();
+      }
+
+      try {
+        const data = await apiFetch('/auth/register', { method: 'POST', body: payload });
+        setSession(data.token, data.user);
+        msg.innerHTML = `<div class="form-success">Account created. Redirecting…</div>`;
+        setTimeout(() => {
+          window.location.href = data.user.role === 'admin' ? '/admin.html' : '/resident.html';
+        }, 600);
+      } catch (err) {
+        msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    });
+  </script>
+</body>
+</html>

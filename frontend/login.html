@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sign In — Society Maintenance Tracker</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a href="/login.html" class="brand">
+        <span class="brand-mark">SM</span>
+        <span>Maintenance Register<br><small>Society Tracker</small></span>
+      </a>
+    </div>
+  </header>
+
+  <div class="auth-wrap">
+    <div class="card auth-card">
+      <span class="eyebrow">Try it instantly</span>
+      <h2 style="margin-bottom:14px;">Quick demo access</h2>
+      <p style="font-size:13px; color:var(--ink-soft); margin:0 0 14px;">No account needed — jump straight into a pre-populated demo.</p>
+      <div style="display:flex; gap:10px; margin-bottom:22px;">
+        <button type="button" id="demoAdminBtn" class="btn btn-brass btn-sm" style="flex:1; justify-content:center;">Demo Admin</button>
+        <button type="button" id="demoResidentBtn" class="btn btn-outline btn-sm" style="flex:1; justify-content:center;">Demo Resident</button>
+      </div>
+      <div style="border-top:1px dashed var(--line); padding-top:18px; margin-bottom:4px;">
+        <span class="eyebrow">Or sign in manually</span>
+      </div>
+      <form id="loginForm">
+        <label for="email">Email</label>
+        <input type="email" id="email" required placeholder="you@example.com" />
+
+        <label for="password">Password</label>
+        <input type="password" id="password" required placeholder="••••••••" />
+
+        <button class="btn" type="submit" style="width:100%; justify-content:center;">Sign In</button>
+      </form>
+      <div id="msg"></div>
+      <p class="auth-switch">New here? <a href="/register.html">Register a resident account</a></p>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    // If already logged in, skip straight to the right dashboard
+    if (getToken() && getUser()) {
+      window.location.replace(getUser().role === 'admin' ? '/admin.html' : '/resident.html');
+    }
+
+    const form = document.getElementById('loginForm');
+    const msg = document.getElementById('msg');
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('reason') === 'session_expired') {
+      msg.innerHTML = '<div class="form-error">Your session expired. Please sign in again.</div>';
+    }
+
+    async function demoLogin(email, password, btn) {
+      btn.disabled = true;
+      const original = btn.textContent;
+      btn.textContent = 'Signing in…';
+      msg.innerHTML = '';
+      try {
+        const data = await apiFetch('/auth/login', { method: 'POST', body: { email, password } });
+        setSession(data.token, data.user);
+        window.location.href = data.user.role === 'admin' ? '/admin.html' : '/resident.html';
+      } catch (err) {
+        msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+        btn.disabled = false;
+        btn.textContent = original;
+      }
+    }
+
+    document.getElementById('demoAdminBtn').addEventListener('click', (e) => {
+      demoLogin('admin@demo.com', 'Admin@123', e.target);
+    });
+    document.getElementById('demoResidentBtn').addEventListener('click', (e) => {
+      demoLogin('resident@demo.com', 'Resident@123', e.target);
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      msg.innerHTML = '';
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+
+      try {
+        const data = await apiFetch('/auth/login', { method: 'POST', body: { email, password } });
+        setSession(data.token, data.user);
+        window.location.href = data.user.role === 'admin' ? '/admin.html' : '/resident.html';
+      } catch (err) {
+        msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    });
+  </script>
+</body>
+</html>

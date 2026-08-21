@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Resident Dashboard — Society Maintenance Tracker</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a href="/resident.html" class="brand">
+        <span class="brand-mark">SM</span>
+        <span>Maintenance Register<br><small>Resident View</small></span>
+      </a>
+      <nav class="header-nav">
+        <span class="pill" id="userPill"></span>
+        <button class="btn-logout" onclick="logout()">Sign out</button>
+      </nav>
+    </div>
+  </header>
+
+  <div class="container">
+    <span class="eyebrow">Resident Dashboard</span>
+    <h1 class="page-title">Your Complaints &amp; Notices</h1>
+    <p class="page-subtitle">Raise a new complaint, track its status history, and check the notice board for updates from the society office.</p>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="raise">Raise a Complaint</button>
+      <button class="tab-btn" data-tab="mine">My Complaints</button>
+      <button class="tab-btn" data-tab="notices">Notice Board</button>
+    </div>
+
+    <!-- RAISE COMPLAINT -->
+    <section id="tab-raise">
+      <div class="card" style="max-width:560px;">
+        <h3>New complaint</h3>
+        <form id="complaintForm">
+          <label for="category">Category</label>
+          <select id="category" required>
+            <option value="">Select a category</option>
+            <option value="Plumbing">🚿 Plumbing</option>
+            <option value="Electrical">⚡ Electrical</option>
+            <option value="Elevator">🛗 Elevator</option>
+            <option value="Housekeeping">🧹 Housekeeping</option>
+            <option value="Security">🛡️ Security</option>
+            <option value="Parking">🚗 Parking</option>
+            <option value="Common Area">🏛️ Common Area</option>
+            <option value="Pest Control">🐜 Pest Control</option>
+            <option value="Other">📋 Other</option>
+          </select>
+
+          <label for="description">Description</label>
+          <textarea id="description" required placeholder="Describe the issue in detail..."></textarea>
+
+          <label for="photo">Photo (optional)</label>
+          <input type="file" id="photo" accept="image/png,image/jpeg,image/gif,image/webp" />
+
+          <button class="btn btn-brass" type="submit">Submit complaint</button>
+        </form>
+        <div id="raiseMsg"></div>
+      </div>
+    </section>
+
+    <!-- MY COMPLAINTS -->
+    <section id="tab-mine" class="hidden">
+      <div id="mineList"><p class="loading-text">Loading your complaints…</p></div>
+    </section>
+
+    <!-- NOTICE BOARD -->
+    <section id="tab-notices" class="hidden">
+      <div id="noticeList" class="notice-board"><p class="loading-text">Loading notices…</p></div>
+    </section>
+  </div>
+
+  <footer class="app-footer">Society Maintenance Tracker — Resident Console</footer>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const user = requireAuth('resident');
+    document.getElementById('userPill').textContent = `${user.name} · Resident`;
+
+    apiFetch('/settings/overdue-threshold')
+      .then((d) => { window.__overdueThreshold = d.overdue_threshold_days; })
+      .catch(() => {});
+
+    // ---- Tabs ----
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.container > section').forEach((s) => s.classList.add('hidden'));
+        btn.classList.add('active');
+        document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+        if (btn.dataset.tab === 'mine') loadMyComplaints();
+        if (btn.dataset.tab === 'notices') loadNotices();
+      });
+    });
+
+    // ---- Raise complaint ----
+    document.getElementById('complaintForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('raiseMsg');
+      msg.innerHTML = '';
+
+      const fd = new FormData();
+      fd.append('category', document.getElementById('category').value);
+      fd.append('description', document.getElementById('description').value);
+      const photoFile = document.getElementById('photo').files[0];
+      if (photoFile) fd.append('photo', photoFile);
+
+      try {
+        await apiFetch('/complaints', { method: 'POST', formData: fd });
+        msg.innerHTML = '<div class="form-success">Complaint submitted. Track it under "My Complaints".</div>';
+        document.getElementById('complaintForm').reset();
+      } catch (err) {
+        msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    });
+
+    // ---- My complaints ----
+    function statusStampClass(status) {
+      if (status === 'Open') return 'stamp-open';
+      if (status === 'In Progress') return 'stamp-progress';
+      return 'stamp-resolved';
+    }
+
+    async function loadMyComplaints() {
+      const container = document.getElementById('mineList');
+      container.innerHTML = '<p class="loading-text">Loading your complaints…</p>';
+      try {
+        const { complaints } = await apiFetch('/complaints/mine');
+        if (!complaints.length) {
+          container.innerHTML = '<div class="empty-state">You haven\'t raised any complaints yet.</div>';
+          return;
+        }
+        container.innerHTML = complaints.map(renderComplaint).join('');
+        container.querySelectorAll('.history-toggle').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const el = document.getElementById(btn.dataset.target);
+            el.classList.toggle('hidden');
+            btn.textContent = el.classList.contains('hidden') ? 'View status history' : 'Hide status history';
+          });
+        });
+      } catch (err) {
+        container.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function renderComplaint(c) {
+      const histId = `hist-${c.id}`;
+      const historyHtml = c.history.map((h) => `
+        <div class="history-entry ${historyDotClass(h.status)}">
+          <span class="ts">${fmtDate(h.timestamp)}</span>
+          <span>marked <strong>${escapeHtml(h.status)}</strong>${h.old_status ? ` (from ${escapeHtml(h.old_status)})` : ''}${h.note ? `: ${escapeHtml(h.note)}` : ''} <em>(${escapeHtml(h.actor_role)})</em></span>
+        </div>`).join('');
+
+      return `
+      <div class="complaint-item ${c.overdue ? 'overdue' : ''}">
+        <div class="complaint-top">
+          <span class="complaint-id"><span class="category-icon">${categoryIcon(c.category)}</span>#${c.id} · ${escapeHtml(c.category)}</span>
+          <div class="complaint-meta">
+            ${c.overdue ? '<span class="overdue-flag">Overdue</span>' : ''}
+            ${daysOpenBadge(c.created_at, c.resolved_at, window.__overdueThreshold)}
+            <span class="priority-tag priority-${c.priority}">${c.priority}</span>
+            <span class="stamp ${statusStampClass(c.status)}">${c.status}</span>
+          </div>
+        </div>
+        <p class="complaint-desc">${escapeHtml(c.description)}</p>
+        <div class="complaint-sub">
+          <span>Raised: ${fmtDate(c.created_at)}</span>
+          <span>Last update: ${fmtDate(c.updated_at)}</span>
+          ${c.resolved_at ? `<span>Resolved: ${fmtDate(c.resolved_at)}</span>` : ''}
+        </div>
+        ${c.photo_path ? `<img class="complaint-photo" src="${c.photo_path}" alt="Complaint photo" />` : ''}
+        <p style="font-size:12px; color:var(--ink-soft); margin:6px 0 0;">You'll receive an email whenever this complaint's status changes.</p>
+        <button class="history-toggle" data-target="${histId}">View status history</button>
+        <div class="history-list hidden" id="${histId}">${historyHtml}</div>
+      </div>`;
+    }
+
+    // ---- Notice board ----
+    async function loadNotices() {
+      const container = document.getElementById('noticeList');
+      container.innerHTML = '<p class="loading-text">Loading notices…</p>';
+      try {
+        const { notices } = await apiFetch('/notices');
+        if (!notices.length) {
+          container.innerHTML = '<div class="empty-state">No notices posted yet.</div>';
+          return;
+        }
+        container.innerHTML = notices.map((n) => `
+          <div class="notice-card ${n.important ? 'important' : ''}">
+            ${n.important ? '<div class="notice-pin"></div>' : ''}
+            <p class="notice-title">${n.important ? '📌 ' : ''}${escapeHtml(n.title)}</p>
+            <p class="notice-content">${escapeHtml(n.content)}</p>
+            <div class="notice-foot">
+              <span>${escapeHtml(n.posted_by_name || 'Society Office')}</span>
+              <span>${fmtDate(n.created_at)}</span>
+            </div>
+          </div>`).join('');
+      } catch (err) {
+        container.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+  </script>
+</body>
+</html>

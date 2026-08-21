@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Admin Console — Society Maintenance Tracker</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a href="/admin.html" class="brand">
+        <span class="brand-mark">SM</span>
+        <span>Maintenance Register<br><small>Admin Console</small></span>
+      </a>
+      <nav class="header-nav">
+        <span class="pill" id="userPill"></span>
+        <button class="btn-logout" onclick="logout()">Sign out</button>
+      </nav>
+    </div>
+  </header>
+
+  <div class="container">
+    <span class="eyebrow">Admin Console</span>
+    <h1 class="page-title">Ledger Overview</h1>
+    <p class="page-subtitle">Manage complaints, priorities, and the notice board. Overdue items are always pinned to the top.</p>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+      <button class="tab-btn" data-tab="complaints">Complaints</button>
+      <button class="tab-btn" data-tab="notices">Notice Board</button>
+      <button class="tab-btn" data-tab="settings">Settings</button>
+    </div>
+
+    <!-- DASHBOARD -->
+    <section id="tab-dashboard">
+      <div id="overduePanel"></div>
+      <div id="statsWrap"><p class="loading-text">Loading dashboard…</p></div>
+    </section>
+
+    <!-- COMPLAINTS -->
+    <section id="tab-complaints" class="hidden">
+      <div class="filters-bar">
+        <div class="field">
+          <label for="fCategory">Category</label>
+          <select id="fCategory">
+            <option value="">All</option>
+            <option value="Plumbing">🚿 Plumbing</option>
+            <option value="Electrical">⚡ Electrical</option>
+            <option value="Elevator">🛗 Elevator</option>
+            <option value="Housekeeping">🧹 Housekeeping</option>
+            <option value="Security">🛡️ Security</option>
+            <option value="Parking">🚗 Parking</option>
+            <option value="Common Area">🏛️ Common Area</option>
+            <option value="Pest Control">🐜 Pest Control</option>
+            <option value="Other">📋 Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fStatus">Status</label>
+          <select id="fStatus">
+            <option value="">All</option>
+            <option>Open</option><option>In Progress</option><option>Resolved</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fFrom">From date</label>
+          <input type="date" id="fFrom" />
+        </div>
+        <div class="field">
+          <label for="fTo">To date</label>
+          <input type="date" id="fTo" />
+        </div>
+        <button class="btn btn-sm" id="applyFilters">Apply filters</button>
+        <button class="btn btn-sm btn-outline" id="clearFilters">Clear</button>
+      </div>
+      <div id="complaintsList"><p class="loading-text">Loading complaints…</p></div>
+    </section>
+
+    <!-- NOTICES -->
+    <section id="tab-notices" class="hidden">
+      <div class="two-col">
+        <div class="card">
+          <h3>Post a notice</h3>
+          <form id="noticeForm">
+            <label for="nTitle">Title</label>
+            <input type="text" id="nTitle" required placeholder="Water supply maintenance" />
+            <label for="nContent">Content</label>
+            <textarea id="nContent" required placeholder="Details for residents..."></textarea>
+            <label style="display:flex; align-items:center; margin-top:14px;">
+              <input type="checkbox" id="nImportant" style="width:auto; margin-right:8px;" />
+              Mark as important (pins to top &amp; emails all residents)
+            </label>
+            <button class="btn btn-brass" type="submit">Post notice</button>
+          </form>
+          <div id="noticeMsg"></div>
+        </div>
+        <div>
+          <div id="adminNoticeList" class="notice-board"><p class="loading-text">Loading notices…</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="hidden">
+      <div class="card" style="max-width:480px;">
+        <h3>Overdue threshold</h3>
+        <p class="page-subtitle" style="margin-bottom:12px;">
+          Any complaint not yet Resolved is flagged overdue once it has been open longer than this many days.
+        </p>
+        <label for="thresholdInput">Threshold (days)</label>
+        <input type="text" id="thresholdInput" inputmode="numeric" />
+        <button class="btn" id="saveThreshold">Save threshold</button>
+        <div id="settingsMsg"></div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="app-footer">Society Maintenance Tracker — Admin Console</footer>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const user = requireAuth('admin');
+    document.getElementById('userPill').textContent = `${user.name} · Admin`;
+
+    apiFetch('/settings/overdue-threshold')
+      .then((d) => { window.__overdueThreshold = d.overdue_threshold_days; })
+      .catch(() => {});
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.container > section').forEach((s) => s.classList.add('hidden'));
+        btn.classList.add('active');
+        document.getElementById(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+        if (btn.dataset.tab === 'dashboard') loadDashboard();
+        if (btn.dataset.tab === 'complaints') loadComplaints();
+        if (btn.dataset.tab === 'notices') loadAdminNotices();
+        if (btn.dataset.tab === 'settings') loadSettings();
+      });
+    });
+
+    // ================= DASHBOARD =================
+    function daysOpen(createdAt) {
+      const created = new Date(createdAt.includes('T') ? createdAt : createdAt.replace(' ', 'T') + 'Z');
+      return Math.floor((Date.now() - created.getTime()) / (1000 * 60 * 60 * 24));
+    }
+
+    async function loadOverduePanel() {
+      const panel = document.getElementById('overduePanel');
+      try {
+        const { complaints } = await apiFetch('/complaints'); // already overdue-first sorted server-side
+        const overdue = complaints
+          .filter((c) => c.overdue)
+          .map((c) => ({ ...c, daysOverdue: daysOpen(c.created_at) }))
+          .sort((a, b) => b.daysOverdue - a.daysOverdue);
+
+        if (!overdue.length) {
+          panel.innerHTML = '';
+          return;
+        }
+
+        panel.innerHTML = `
+          <div class="card" style="border-left:4px solid var(--red-stamp); background:#fffaf8;">
+            <h3 style="color:var(--red-stamp); display:flex; align-items:center; gap:8px;">
+              <span>⚠</span> Overdue Complaints (${overdue.length})
+            </h3>
+            <p class="page-subtitle" style="margin-bottom:14px;">These complaints have been open longer than the configured threshold and need attention first.</p>
+            ${overdue.slice(0, 8).map((c) => `
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px dashed var(--line); font-size:13.5px;">
+                <span><strong>#${c.id}</strong> ${escapeHtml(c.category)} — ${escapeHtml(c.resident_name)} (${escapeHtml(c.resident_flat || 'N/A')})</span>
+                <span class="overdue-flag">${c.daysOverdue}d overdue</span>
+              </div>`).join('')}
+            ${overdue.length > 8 ? `<p style="font-size:12.5px; color:var(--ink-soft); margin-top:8px;">+ ${overdue.length - 8} more — see the Complaints tab.</p>` : ''}
+            <button class="btn btn-sm btn-outline" style="margin-top:14px;" onclick="document.querySelector('[data-tab=complaints]').click()">View in Complaints tab</button>
+          </div>`;
+      } catch (err) {
+        panel.innerHTML = '';
+      }
+    }
+
+    async function loadDashboard() {
+      loadOverduePanel();
+      const wrap = document.getElementById('statsWrap');
+      wrap.innerHTML = '<p class="loading-text">Loading dashboard…</p>';
+      try {
+        const d = await apiFetch('/dashboard');
+        const statusEntries = Object.entries(d.by_status);
+        const categoryEntries = Object.entries(d.by_category);
+        const maxCat = Math.max(1, ...categoryEntries.map(([, v]) => v));
+        const maxStatus = Math.max(1, ...statusEntries.map(([, v]) => v));
+
+        wrap.innerHTML = `
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="num">${d.total_complaints}</div>
+              <div class="label">Total complaints</div>
+            </div>
+            <div class="stat-card">
+              <div class="num">${d.by_status.Open || 0}</div>
+              <div class="label">Open</div>
+            </div>
+            <div class="stat-card">
+              <div class="num">${d.by_status['In Progress'] || 0}</div>
+              <div class="label">In Progress</div>
+            </div>
+            <div class="stat-card">
+              <div class="num">${d.by_status.Resolved || 0}</div>
+              <div class="label">Resolved</div>
+            </div>
+            <div class="stat-card alert">
+              <div class="num">${d.overdue_count}</div>
+              <div class="label">Overdue (&gt; ${d.overdue_threshold_days}d)</div>
+            </div>
+          </div>
+          <div class="two-col">
+            <div class="mini-breakdown">
+              <h4>By status</h4>
+              ${statusEntries.map(([k, v]) => `
+                <div class="bar-row">
+                  <span class="bar-label">${escapeHtml(k)}</span>
+                  <div class="bar-track"><div class="bar-fill" style="width:${(v / maxStatus) * 100}%"></div></div>
+                  <span class="bar-count">${v}</span>
+                </div>`).join('')}
+            </div>
+            <div class="mini-breakdown">
+              <h4>By category</h4>
+              ${categoryEntries.length ? categoryEntries.map(([k, v]) => `
+                <div class="bar-row">
+                  <span class="bar-label">${escapeHtml(k)}</span>
+                  <div class="bar-track"><div class="bar-fill" style="width:${(v / maxCat) * 100}%"></div></div>
+                  <span class="bar-count">${v}</span>
+                </div>`).join('') : '<p class="loading-text">No complaints yet.</p>'}
+            </div>
+          </div>`;
+      } catch (err) {
+        wrap.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    // ================= COMPLAINTS =================
+    function statusStampClass(status) {
+      if (status === 'Open') return 'stamp-open';
+      if (status === 'In Progress') return 'stamp-progress';
+      return 'stamp-resolved';
+    }
+
+    async function loadComplaints() {
+      const container = document.getElementById('complaintsList');
+      container.innerHTML = '<p class="loading-text">Loading complaints…</p>';
+
+      const params = new URLSearchParams();
+      const cat = document.getElementById('fCategory').value;
+      const status = document.getElementById('fStatus').value;
+      const from = document.getElementById('fFrom').value;
+      const to = document.getElementById('fTo').value;
+      if (cat) params.set('category', cat);
+      if (status) params.set('status', status);
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+
+      try {
+        const { complaints } = await apiFetch(`/complaints?${params.toString()}`);
+        if (!complaints.length) {
+          container.innerHTML = '<div class="empty-state">No complaints match these filters.</div>';
+          return;
+        }
+        container.innerHTML = complaints.map(renderAdminComplaint).join('');
+        attachAdminHandlers(container);
+      } catch (err) {
+        container.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    document.getElementById('applyFilters').addEventListener('click', loadComplaints);
+    document.getElementById('clearFilters').addEventListener('click', () => {
+      document.getElementById('fCategory').value = '';
+      document.getElementById('fStatus').value = '';
+      document.getElementById('fFrom').value = '';
+      document.getElementById('fTo').value = '';
+      loadComplaints();
+    });
+
+    function renderAdminComplaint(c) {
+      const histId = `hist-${c.id}`;
+      const historyHtml = c.history.map((h) => `
+        <div class="history-entry ${historyDotClass(h.status)}">
+          <span class="ts">${fmtDate(h.timestamp)}</span>
+          <span>marked <strong>${escapeHtml(h.status)}</strong>${h.old_status ? ` (from ${escapeHtml(h.old_status)})` : ''}${h.note ? `: ${escapeHtml(h.note)}` : ''} <em>(${escapeHtml(h.actor_name || h.actor_role)})</em></span>
+        </div>`).join('');
+
+      const statusOptions = ['Open', 'In Progress', 'Resolved']
+        .map((s) => `<option value="${s}" ${s === c.status ? 'selected' : ''}>${s}</option>`).join('');
+      const priorityOptions = ['Low', 'Medium', 'High']
+        .map((p) => `<option value="${p}" ${p === c.priority ? 'selected' : ''}>${p}</option>`).join('');
+
+      const closed = c.status === 'Resolved';
+
+      return `
+      <div class="complaint-item ${c.overdue ? 'overdue' : ''}" data-id="${c.id}">
+        <div class="complaint-top">
+          <span class="complaint-id"><span class="category-icon">${categoryIcon(c.category)}</span>#${c.id} · ${escapeHtml(c.category)} · ${escapeHtml(c.resident_name)} (${escapeHtml(c.resident_flat || 'N/A')})</span>
+          <div class="complaint-meta">
+            ${c.overdue ? '<span class="overdue-flag">Overdue</span>' : ''}
+            ${daysOpenBadge(c.created_at, c.resolved_at, window.__overdueThreshold)}
+            <span class="priority-tag priority-${c.priority}">${c.priority}</span>
+            <span class="stamp ${statusStampClass(c.status)}">${c.status}</span>
+          </div>
+        </div>
+        <p class="complaint-desc">${escapeHtml(c.description)}</p>
+        <div class="complaint-sub">
+          <span>Raised: ${fmtDate(c.created_at)}</span>
+          <span>Last update: ${fmtDate(c.updated_at)}</span>
+          <span>Resident email: ${escapeHtml(c.resident_email)}</span>
+        </div>
+        ${c.photo_path ? `<img class="complaint-photo" src="${c.photo_path}" alt="Complaint photo" />` : ''}
+
+        <div class="admin-controls">
+          <select class="priority-select" ${closed ? 'disabled' : ''}>${priorityOptions}</select>
+          <select class="status-select" ${closed ? 'disabled' : ''}>${statusOptions}</select>
+          <input type="text" class="note-input" placeholder="Optional note for this update" ${closed ? 'disabled' : ''} />
+          <button class="btn btn-sm" ${closed ? 'disabled' : ''}>Apply update</button>
+          ${closed ? '<span class="priority-tag priority-Low">Closed</span>' : ''}
+        </div>
+
+        <button class="history-toggle" data-target="${histId}">View status history (${c.history.length})</button>
+        <div class="history-list hidden" id="${histId}">${historyHtml}</div>
+      </div>`;
+    }
+
+    function attachAdminHandlers(container) {
+      container.querySelectorAll('.history-toggle').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const el = document.getElementById(btn.dataset.target);
+          el.classList.toggle('hidden');
+        });
+      });
+
+      container.querySelectorAll('.complaint-item').forEach((item) => {
+        const id = item.dataset.id;
+        const prioritySelect = item.querySelector('.priority-select');
+        const statusSelect = item.querySelector('.status-select');
+        const noteInput = item.querySelector('.note-input');
+        const applyBtn = item.querySelector('.admin-controls button');
+
+        if (!applyBtn) return;
+
+        applyBtn.addEventListener('click', async () => {
+          applyBtn.disabled = true;
+          applyBtn.textContent = 'Saving…';
+          try {
+            const newPriority = prioritySelect.value;
+            const newStatus = statusSelect.value;
+
+            // Only call endpoints for fields that actually changed to keep history clean
+            const originalPriority = item.querySelector('.priority-tag').textContent.trim();
+            const originalStatusStamp = item.querySelector('.stamp').textContent.trim();
+
+            if (newPriority !== originalPriority) {
+              await apiFetch(`/complaints/${id}/priority`, { method: 'PATCH', body: { priority: newPriority } });
+            }
+            if (newStatus !== originalStatusStamp) {
+              await apiFetch(`/complaints/${id}/status`, {
+                method: 'PATCH',
+                body: { status: newStatus, note: noteInput.value.trim() || undefined },
+              });
+            }
+            await loadComplaints();
+          } catch (err) {
+            alert(err.message);
+            applyBtn.disabled = false;
+            applyBtn.textContent = 'Apply update';
+          }
+        });
+      });
+    }
+
+    // ================= NOTICES =================
+    async function loadAdminNotices() {
+      const container = document.getElementById('adminNoticeList');
+      container.innerHTML = '<p class="loading-text">Loading notices…</p>';
+      try {
+        const { notices } = await apiFetch('/notices');
+        if (!notices.length) {
+          container.innerHTML = '<div class="empty-state">No notices posted yet.</div>';
+          return;
+        }
+        container.innerHTML = notices.map((n) => `
+          <div class="notice-card ${n.important ? 'important' : ''}">
+            ${n.important ? '<div class="notice-pin"></div>' : ''}
+            <p class="notice-title">${n.important ? '📌 ' : ''}${escapeHtml(n.title)}</p>
+            <p class="notice-content">${escapeHtml(n.content)}</p>
+            <div class="notice-foot">
+              <span>${escapeHtml(n.posted_by_name || 'Admin')} · ${fmtDate(n.created_at)}</span>
+              <button class="btn btn-sm btn-outline" data-id="${n.id}">Delete</button>
+            </div>
+          </div>`).join('');
+
+        container.querySelectorAll('button[data-id]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            if (!confirm('Delete this notice?')) return;
+            try {
+              await apiFetch(`/notices/${btn.dataset.id}`, { method: 'DELETE' });
+              loadAdminNotices();
+            } catch (err) {
+              alert(err.message);
+            }
+          });
+        });
+      } catch (err) {
+        container.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    document.getElementById('noticeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = document.getElementById('noticeMsg');
+      msg.innerHTML = '';
+      try {
+        await apiFetch('/notices', {
+          method: 'POST',
+          body: {
+            title: document.getElementById('nTitle').value.trim(),
+            content: document.getElementById('nContent').value.trim(),
+            important: document.getElementById('nImportant').checked,
+          },
+        });
+        msg.innerHTML = '<div class="form-success">Notice posted.</div>';
+        document.getElementById('noticeForm').reset();
+        loadAdminNotices();
+      } catch (err) {
+        msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    });
+
+    // ================= SETTINGS =================
+    async function loadSettings() {
+      try {
+        const { overdue_threshold_days } = await apiFetch('/settings/overdue-threshold');
+        document.getElementById('thresholdInput').value = overdue_threshold_days;
+      } catch (err) {
+        document.getElementById('settingsMsg').innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    document.getElementById('saveThreshold').addEventListener('click', async () => {
+      const msg = document.getElementById('settingsMsg');
+      msg.innerHTML = '';
+      try {
+        const days = Number(document.getElementById('thresholdInput').value);
+        await apiFetch('/settings/overdue-threshold', { method: 'PUT', body: { days } });
+        msg.innerHTML = '<div class="form-success">Threshold updated.</div>';
+      } catch (err) {
+        msg.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    });
+
+    // Initial load
+    loadDashboard();
+  </script>
+</body>
+</html>

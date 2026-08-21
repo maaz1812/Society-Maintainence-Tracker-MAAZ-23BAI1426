@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.local
+
+# Database & uploads (runtime data, not source)
+backend/data/
+backend/uploads/*
+!backend/uploads/.gitkeep
+# Note: backend/seed-assets/ is intentionally NOT ignored — those are
+# committed demo images copied into uploads/ at startup by db/seed.js.
+
+# Build artifacts
+dist/
+build/
+.next/
+out/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.log
+npm-debug.log*
